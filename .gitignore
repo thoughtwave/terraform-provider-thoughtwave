@@ -1,0 +1,7 @@
+terraform-provider-thoughtwave
+dist/
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraformrc
+crash.log
