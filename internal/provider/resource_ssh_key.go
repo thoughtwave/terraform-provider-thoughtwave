@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -101,7 +102,17 @@ func (r *SshKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	created, err := r.client.CreateSshKey(plan.Name.ValueString(), plan.PublicKey.ValueString())
+	// Trim only what goes to the API -- state/plan keeps the literal config
+	// value untouched. public_key is Required (not Computed), so Terraform
+	// enforces that the post-apply state exactly equals the planned value;
+	// since the planned value is always re-derived from the config
+	// expression (e.g. file("~/.ssh/id_ed25519.pub"), which always includes
+	// the trailing newline every real key file ends with), trimming it here
+	// would create state that disagrees with the *next* plan's config value
+	// too -- a perpetual "replace this resource" diff, not just a one-time
+	// apply error. The API itself trims before storing, so the trimmed
+	// value only needs to exist on the wire, never in Terraform state.
+	created, err := r.client.CreateSshKey(plan.Name.ValueString(), strings.TrimSpace(plan.PublicKey.ValueString()))
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to create SSH key", err.Error())
 		return
@@ -190,13 +201,26 @@ func (r *SshKeyResource) ImportState(ctx context.Context, req resource.ImportSta
 
 	var state SshKeyResourceModel
 	populateSshKeyState(&state, key)
+	// Import is the one path with no config-sourced value to preserve --
+	// there's nothing else to fall back on, so this takes the API's
+	// (trimmed) value directly. The next plan will show a diff against
+	// whatever's in the importing config, which is correct: Terraform
+	// doesn't know what config the caller intends to pair this import
+	// with.
+	state.PublicKey = types.StringValue(key.PublicKey)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
+// Deliberately does NOT set state.PublicKey -- see Create's comment and
+// ImportState's override of it. public_key is Required+RequiresReplace, so
+// its state must always equal the literal config value already carried in
+// whatever SshKeyResourceModel is passed in here (from Plan on Create, or
+// from the existing State on Read); reconciling it from the API's
+// (whitespace-trimmed) response would disagree with the next plan's
+// config-derived value and loop forever on RequiresReplace.
 func populateSshKeyState(state *SshKeyResourceModel, key *SshKey) {
 	state.ID = types.StringValue(strconv.Itoa(key.ID))
 	state.Name = types.StringValue(key.Name)
-	state.PublicKey = types.StringValue(key.PublicKey)
 	state.Fingerprint = types.StringValue(key.Fingerprint)
 	if key.CreatedAt != "" {
 		state.CreatedAt = types.StringValue(key.CreatedAt)
