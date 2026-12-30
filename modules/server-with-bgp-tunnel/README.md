@@ -1,51 +1,54 @@
 # server-with-bgp-tunnel
 
-Provisions a ThoughtWave server VM, optionally registers an SSH key for it,
-and optionally attaches a BGP tunnel (WireGuard + BGP session) on the same
-apply. Packages the three resources most real deployments reach for together
-(`thoughtwave_server`, `thoughtwave_ssh_key`, `thoughtwave_bgp_tunnel`) so
-callers don't have to wire them up by hand each time.
+Stands up a ThoughtWave server VM with an SSH key attached, and optionally a
+BGP tunnel alongside it. Packages the common "give me a box with network
+presence" pattern as one module instead of three separate resource blocks.
 
-Each resource here bills independently and recurringly against the caller's
-saved ThoughtWave payment method — this module doesn't change that, it just
-provisions them together.
+The server and the BGP tunnel are **not linked at the API level** — they're
+two independent subscriptions bundled here for convenience because they're
+often provisioned together, not because ThoughtWave models them as one unit.
 
 ## Usage
 
 ```hcl
-module "edge_node" {
-  source = "../../modules/server-with-bgp-tunnel"
+module "server" {
+  source = "github.com/thoughtwave/terraform-provider-thoughtwave//modules/server-with-bgp-tunnel"
 
-  name           = "edge-lax-01"
+  hostname       = "edge-01"
   server_tier    = "pro"
   ssh_public_key = file("~/.ssh/id_ed25519.pub")
 
   enable_bgp_tunnel = true
-  bgp_tunnel_tier   = "standard"
-  customer_asn      = 65001
+  bgp_tier          = "standard"
   bgp_prefixes      = ["203.0.113.0/24"]
 }
 
-output "edge_node_ipv4" {
-  value = module.edge_node.ipv4
+output "server_ipv4" {
+  value = module.server.server_ipv4
 }
 
-output "edge_node_bgp_peer_key" {
-  value = module.edge_node.bgp_wg_public_key
+output "bgp_wg_config_hint" {
+  value = module.server.enable_bgp_tunnel ? "peer ${module.server.bgp_server_endpoint}" : null
 }
 ```
 
-Server-only, no tunnel:
+Server-only (no BGP tunnel — the default):
 
 ```hcl
-module "basic_server" {
-  source = "../../modules/server-with-bgp-tunnel"
-
-  name           = "worker-01"
-  server_tier    = "starter"
+module "server" {
+  source         = "github.com/thoughtwave/terraform-provider-thoughtwave//modules/server-with-bgp-tunnel"
+  hostname       = "worker-01"
   ssh_public_key = file("~/.ssh/id_ed25519.pub")
 }
 ```
 
-See `variables.tf` for the full set of inputs and `outputs.tf` for what
-each apply returns.
+## Requirements
+
+A ThoughtWave API key (`THOUGHTWAVE_API_KEY` env var, or configured on the
+`thoughtwave` provider block in the root module) with a default payment
+method on file — both the server and, if enabled, the BGP tunnel charge a
+real recurring subscription synchronously at creation. BGP tunnels also
+require identity verification (KYC) on the account.
+
+See [variables.tf](./variables.tf) for all inputs and [outputs.tf](./outputs.tf)
+for everything returned.

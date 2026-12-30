@@ -6,30 +6,27 @@ terraform {
   }
 }
 
-# Registers the key on the account for dashboard visibility/management.
-# The server resource below gets the same public_key material directly
-# (POST /api/v1/server takes the raw string, not a key id -- there's no
-# thoughtwave_ssh_key data source in this provider to look one up by id),
-# so this resource and the server's ssh_public_key are two independent
-# uses of the one string the caller supplies, not a dependency.
 resource "thoughtwave_ssh_key" "this" {
-  count = var.ssh_public_key != null ? 1 : 0
-
-  name       = "${var.name}-key"
+  name       = coalesce(var.ssh_key_name, var.hostname != null ? "${var.hostname}-key" : null, "server-with-bgp-tunnel-key")
   public_key = var.ssh_public_key
 }
 
 resource "thoughtwave_server" "this" {
   tier           = var.server_tier
-  hostname       = var.name
-  ssh_public_key = var.ssh_public_key
+  hostname       = var.hostname
   ssh_user       = var.ssh_user
+  ssh_public_key = thoughtwave_ssh_key.this.public_key
 }
 
+# Not attached to the server in any way at the API level -- a BGP tunnel is
+# its own independent service/subscription, routed to whatever customer
+# network the tunnel_ip_customer/wg config ends up configured on. Bundled
+# here only because "server + BGP-peered network presence" is a common
+# pairing, not because the API models them as linked.
 resource "thoughtwave_bgp_tunnel" "this" {
   count = var.enable_bgp_tunnel ? 1 : 0
 
-  tier         = var.bgp_tunnel_tier
-  customer_asn = var.customer_asn
+  tier         = var.bgp_tier
+  customer_asn = var.bgp_customer_asn
   prefixes     = var.bgp_prefixes
 }
