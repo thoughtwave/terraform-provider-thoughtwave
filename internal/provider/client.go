@@ -3,11 +3,21 @@ package provider
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"time"
+)
+
+// pollInterval/pollTimeout govern CreateServer's wait for provisioning to
+// finish. Server VMs clone a squashfs template, run cloud-init, then boot --
+// minutes, not seconds, per the "end-to-end provisioning test complete"
+// product note; 15 minutes is a generous ceiling, not a typical wait.
+const (
+	serverPollInterval = 10 * time.Second
+	serverPollTimeout  = 15 * time.Minute
 )
 
 // Client is a minimal HTTP client for the ThoughtWave REST API.
@@ -386,4 +396,92 @@ func (c *Client) GetSshKey(id int) (*SshKey, error) {
 
 func (c *Client) DeleteSshKey(id int) error {
 	return c.do("DELETE", "/api/ssh-keys/"+strconv.Itoa(id), nil, nil)
+}
+
+// --- Server VMs ---
+//
+// Creation is POST /api/v1/server, which charges a real recurring
+// subscription off-session against the account's saved payment method and
+// returns {serviceId} immediately -- provisioning (squashfs clone,
+// cloud-init, boot) runs in the background. CreateServer polls
+// GET /api/v1/services/{id} until status leaves "provisioning". Read/Delete
+// reuse the same services/{id} endpoint the BGP tunnel's service shares.
+
+type CreateServerRequest struct {
+	Tier         string `json:"tier"`
+	Hostname     string `json:"hostname,omitempty"`
+	SshPublicKey string `json:"sshPublicKey,omitempty"`
+	SshUser      string `json:"sshUser,omitempty"`
+}
+
+type Server struct {
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Status     string `json:"status"`
+	Ipv4       string `json:"ipv4"`
+	Ipv6       string `json:"ipv6"`
+	SshUser    string `json:"sshUser"`
+	Cores      int    `json:"cores"`
+	MemoryMb   int    `json:"memoryMb"`
+	DiskGb     int    `json:"diskGb"`
+	ProxmoxNode string `json:"proxmoxNode"`
+	CreatedAt  string `json:"createdAt"`
+}
+
+// CreateServer provisions a server VM and blocks until it reaches a
+// terminal state ("running" or "error"), or serverPollTimeout elapses.
+// Terraform resource Create calls are expected to block for the real
+// result rather than return "provisioning" and make the caller re-plan.
+func (c *Client) CreateServer(req CreateServerRequest) (*Server, error) {
+	var created struct {
+		ServiceID int `json:"serviceId"`
+	}
+	if err := c.do("POST", "/api/v1/server", req, &created); err != nil {
+		return nil, err
+	}
+
+	deadline := time.Now().Add(serverPollTimeout)
+	for {
+		server, err := c.GetServer(created.ServiceID)
+		if err != nil {
+			return nil, fmt.Errorf("server created (id=%d) but polling its status failed: %w", created.ServiceID, err)
+		}
+		if server == nil {
+			return nil, fmt.Errorf("server created (id=%d) but not found on subsequent read", created.ServiceID)
+		}
+		switch server.Status {
+		case "running":
+			return server, nil
+		case "error":
+			return nil, fmt.Errorf("server %d failed to provision (status=error) -- check the dashboard for details", created.ServiceID)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("server %d still %q after %s -- it may still come up; re-run terraform apply to keep waiting, or check the dashboard", created.ServiceID, server.Status, serverPollTimeout)
+		}
+		time.Sleep(serverPollInterval)
+	}
+}
+
+// GetServer returns (nil, nil) on a 404, same convention as GetBgpTunnel/GetSshKey.
+func (c *Client) GetServer(id int) (*Server, error) {
+	var resp struct {
+		Service Server `json:"service"`
+	}
+	err := c.do("GET", "/api/v1/services/"+strconv.Itoa(id), nil, &resp)
+	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == 404 {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &resp.Service, nil
+}
+
+// DeleteServer cancels the real subscription behind the server and tears
+// down the VM -- see DELETE /api/v1/services/{id}'s own comments for why
+// billing cancellation happens synchronously before anything else.
+func (c *Client) DeleteServer(id int) error {
+	return c.do("DELETE", "/api/v1/services/"+strconv.Itoa(id), nil, nil)
 }
