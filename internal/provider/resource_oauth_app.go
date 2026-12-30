@@ -361,7 +361,18 @@ func stringOrNull(s string) types.String {
 	return types.StringValue(s)
 }
 
+// A plain []string has no way to represent "unknown" the way types.List does,
+// so ElementsAs fails outright if l is unknown -- confirmed live on
+// thoughtwave_bgp_tunnel's optional+computed "prefixes" field when a config
+// omits it entirely (unknown at Create time, not null, not a concrete list).
+// oauth_app's "redirect_uris" never hit this because it's Required, never
+// unknown. Unknown or null both mean "nothing to convert" for every caller
+// of this helper (Create/Update building an API request body), so both
+// return an empty slice rather than erroring.
 func stringListToSlice(ctx context.Context, l types.List) ([]string, diag.Diagnostics) {
+	if l.IsUnknown() || l.IsNull() {
+		return []string{}, nil
+	}
 	var out []string
 	diags := l.ElementsAs(ctx, &out, false)
 	return out, diags
