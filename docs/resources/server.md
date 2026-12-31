@@ -21,6 +21,7 @@ Provisions a ThoughtWave server VM (squashfs + persistence, cloud-init). Charges
 
 ### Optional
 
+- `desired_state` (String) running | stopped. Defaults to "running". Unlike every other attribute here, changing this does NOT force replacement -- apply reconciles it against whatever the instance's actual status is via POST /services/{id}/action (start/stop), same as a real cloud provider's instance_state. This is what lets `terraform apply` bring an instance that stopped outside Terraform's knowledge (e.g. a guest-initiated poweroff) back to running, instead of the only option being a full destroy+recreate.
 - `hostname` (String) Sanitized to [a-zA-Z0-9-], max 64 chars. Defaults to a generated "srv-xxxxxxxx" name if omitted.
 - `ssh_public_key` (String) Installed for ssh_user at first boot, e.g. "ssh-ed25519 AAAA... comment". Prefer a thoughtwave_ssh_key resource's public_key here over a literal string, so key rotation is a single place to change.
 - `ssh_user` (String) Sanitized to [a-zA-Z0-9_-], max 32 chars. Defaults to "ubuntu".
@@ -34,4 +35,4 @@ Provisions a ThoughtWave server VM (squashfs + persistence, cloud-init). Charges
 - `ipv4` (String)
 - `ipv6` (String)
 - `memory_mb` (Number) Set by tier.
-- `status` (String) provisioning | running | error | destroyed.
+- `status` (String) provisioning | running | stopped | error | destroyed.

@@ -23,6 +23,7 @@ Manages a ThoughtWave BGP tunnel (WireGuard + BGP session). Charges a real recur
 
 - `commit_mbps` (Number) Bandwidth commit in Mbps. Shared pool across sibling tunnels on the same subscription, see the tier description.
 - `customer_asn` (Number) Your ASN to peer with. Omit for an auto-assigned private ASN (64512-65534). Changing this updates the live BGP session, no replacement needed.
+- `customer_public_key` (String) Your WireGuard public key (generate your own keypair with `wg genkey | wg pubkey`, never submit a private key here or anywhere). Omit to have ThoughtWave auto-generate a keypair for you -- convenient, but means ThoughtWave holds your tunnel's private key. Supplying your own means ThoughtWave never sees it. Changing this updates the live WireGuard peer config, no replacement needed.
 - `prefixes` (List of String) IPv4/IPv6 prefixes to announce. A prefix with a conflicting signed RPKI ROA is rejected (400) rather than silently skipped.
 
 ### Read-Only

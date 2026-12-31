@@ -29,6 +29,7 @@ type ServerResourceModel struct {
 	Hostname     types.String `tfsdk:"hostname"`
 	SshPublicKey types.String `tfsdk:"ssh_public_key"`
 	SshUser      types.String `tfsdk:"ssh_user"`
+	DesiredState types.String `tfsdk:"desired_state"`
 	Status       types.String `tfsdk:"status"`
 	Ipv4         types.String `tfsdk:"ipv4"`
 	Ipv6         types.String `tfsdk:"ipv6"`
@@ -89,9 +90,22 @@ func (r *ServerResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
+			"desired_state": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Description: "running | stopped. Defaults to \"running\". Unlike every other attribute here, " +
+					"changing this does NOT force replacement -- apply reconciles it against whatever the " +
+					"instance's actual status is via POST /services/{id}/action (start/stop), same as a real " +
+					"cloud provider's instance_state. This is what lets `terraform apply` bring an instance that " +
+					"stopped outside Terraform's knowledge (e.g. a guest-initiated poweroff) back to running, " +
+					"instead of the only option being a full destroy+recreate.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
 			"status": schema.StringAttribute{
 				Computed:    true,
-				Description: "provisioning | running | error | destroyed.",
+				Description: "provisioning | running | stopped | error | destroyed.",
 			},
 			"ipv4": schema.StringAttribute{
 				Computed: true,
@@ -160,6 +174,7 @@ func (r *ServerResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
+	plan.DesiredState = types.StringValue("running")
 	populateServerState(&plan, server)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -182,17 +197,80 @@ func (r *ServerResource) Read(ctx context.Context, req resource.ReadRequest, res
 		resp.State.RemoveResource(ctx)
 		return
 	}
+	// See thoughtwave_vps's Read for why this check can't be folded into the
+	// err/nil check above: a destroyed/errored service still answers GET
+	// with 200 and that status in the body, never a 404.
+	if server.Status == "destroyed" || server.Status == "error" {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	if state.DesiredState.IsNull() || state.DesiredState.IsUnknown() {
+		if server.Status == "running" {
+			state.DesiredState = types.StringValue("running")
+		} else {
+			state.DesiredState = types.StringValue("stopped")
+		}
+	}
 
 	populateServerState(&state, server)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
-// Update is never actually reachable -- every attribute forces replacement,
-// since the API has no PATCH for a server's tier, hostname, or SSH access --
-// but the interface requires implementing it.
+// Update is reachable for exactly one case: desired_state changed (every
+// other attribute forces replacement via RequiresReplace). Reconciles
+// against the instance's CURRENT actual status, not the status cached in
+// prior state -- the whole point is handling drift Terraform didn't cause
+// (e.g. a guest-initiated poweroff). See thoughtwave_vps's Update, same
+// logic, duplicated here since the two resources don't share a model type.
 func (r *ServerResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan ServerResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	id, err := strconv.Atoi(plan.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid state", fmt.Sprintf("id %q is not numeric: %s", plan.ID.ValueString(), err))
+		return
+	}
+
+	current, err := r.client.GetServer(id)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read current server status", err.Error())
+		return
+	}
+	if current == nil || current.Status == "destroyed" || current.Status == "error" {
+		resp.Diagnostics.AddError(
+			"Server no longer exists",
+			fmt.Sprintf("server %d is gone -- remove it from state (terraform state rm) or run apply again to recreate it", id),
+		)
+		return
+	}
+
+	wantRunning := plan.DesiredState.ValueString() != "stopped"
+	isRunning := current.Status == "running"
+
+	if wantRunning && !isRunning {
+		if _, err := r.client.ServiceAction(id, "start"); err != nil {
+			resp.Diagnostics.AddError("Failed to start server", err.Error())
+			return
+		}
+	} else if !wantRunning && isRunning {
+		if _, err := r.client.ServiceAction(id, "stop"); err != nil {
+			resp.Diagnostics.AddError("Failed to stop server", err.Error())
+			return
+		}
+	}
+
+	updated, err := r.client.GetServer(id)
+	if err != nil || updated == nil {
+		resp.Diagnostics.AddError("Failed to read server after reconciling desired_state", fmt.Sprintf("%v", err))
+		return
+	}
+
+	populateServerState(&plan, updated)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 

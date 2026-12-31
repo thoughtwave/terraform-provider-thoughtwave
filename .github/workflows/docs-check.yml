@@ -1,0 +1,34 @@
+name: docs-check
+
+# Runs on every push to master (not just tags) -- a release tag is immutable
+# once pushed, so checking at release time would be too late to actually fix
+# anything. This catches doc drift (a new resource/attribute added without
+# re-running tfplugindocs generate) before a release ever gets cut from
+# that commit. Confirmed 2026-12-31: docs/ was already out of sync with the
+# real schema (thoughtwave_vps shipped in v0.1.7 with no doc regeneration at
+# all) before this existed.
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: "go.mod"
+      - name: Generate docs
+        run: go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@v0.25.0 generate
+      - name: Fail if docs/ is now out of sync with the committed version
+        run: |
+          if ! git diff --exit-code -- docs/; then
+            echo "::error::docs/ is out of date -- run 'go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@v0.25.0 generate' locally and commit the result."
+            exit 1
+          fi

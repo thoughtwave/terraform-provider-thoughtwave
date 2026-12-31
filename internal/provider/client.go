@@ -578,3 +578,28 @@ func (c *Client) GetVps(id int) (*Vps, error) {
 func (c *Client) DeleteVps(id int) error {
 	return c.do("DELETE", "/api/v1/services/"+strconv.Itoa(id), nil, nil)
 }
+
+// --- Service power actions (shared by Server and VPS resources) ---
+//
+// POST /api/v1/services/{id}/action -- requires the server:manage scope
+// (separate from server:provision/vps:provision). "start" accepts a service
+// in either "stopped" or "suspended" status; everything else requires the
+// specific prior status the action name implies (e.g. "stop" requires
+// "running"). Confirmed directly against the real route, 2026-12-31 --
+// this is what resource_vps.go's desired_state reconciliation calls when a
+// plain `terraform apply` needs to bring an instance that stopped outside
+// Terraform's knowledge (e.g. a guest-initiated poweroff) back to running,
+// instead of the only prior option being a full destroy+recreate.
+func (c *Client) ServiceAction(id int, action string) (string, error) {
+	req := struct {
+		Action string `json:"action"`
+	}{Action: action}
+	var resp struct {
+		OK     bool   `json:"ok"`
+		Status string `json:"status"`
+	}
+	if err := c.do("POST", "/api/v1/services/"+strconv.Itoa(id)+"/action", req, &resp); err != nil {
+		return "", err
+	}
+	return resp.Status, nil
+}
