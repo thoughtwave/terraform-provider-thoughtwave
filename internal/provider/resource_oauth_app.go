@@ -285,6 +285,18 @@ func (r *OAuthAppResource) Delete(ctx context.Context, req resource.DeleteReques
 	// in the real API. terraform destroy still removes it from Terraform's
 	// state as normal; the app itself just becomes unusable (consent/token
 	// requests fail) rather than disappearing from ThoughtWave's database.
+	//
+	// This used to mean repeated destroy+apply cycles would permanently eat
+	// into the account's per-tier app limit, since the limit check counted
+	// every row regardless of active status -- confirmed live (2026-12-31)
+	// against a real account that hit the limit after 3 destroy/recreate
+	// cycles despite having zero actually-active apps. Fixed server-side
+	// (the limit check now only counts active=true apps), so this is safe
+	// to destroy/recreate repeatedly without exhausting the limit. No
+	// client-side change was needed for that fix -- noting it here since
+	// it's exactly the kind of thing someone reading this comment would
+	// want to know about.
+	//
 	// If ThoughtWave later adds a real hard-delete endpoint, switch this to
 	// call it instead.
 	if err := r.client.DeleteOAuthApp(id); err != nil {
