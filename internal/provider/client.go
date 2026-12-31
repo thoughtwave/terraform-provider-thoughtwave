@@ -260,9 +260,10 @@ func (c *Client) RotateOAuthAppSecret(id int) (string, error) {
 // resource cares about, picked out of that array by tunnel id.
 
 type CreateBgpTunnelRequest struct {
-	Tier        string   `json:"tier"`
-	CustomerAsn int      `json:"customerAsn,omitempty"`
-	Prefixes    []string `json:"prefixes,omitempty"`
+	Tier              string   `json:"tier"`
+	CustomerAsn       int      `json:"customerAsn,omitempty"`
+	Prefixes          []string `json:"prefixes,omitempty"`
+	CustomerPublicKey string   `json:"customerPublicKey,omitempty"`
 }
 
 type CreateBgpTunnelResponse struct {
@@ -330,6 +331,15 @@ func (c *Client) UpdateBgpTunnelAsn(serviceID, tunnelID, customerAsn int) error 
 func (c *Client) UpdateBgpTunnelBandwidth(serviceID, tunnelID, commitMbps int) error {
 	return c.do("PUT", "/api/services/"+strconv.Itoa(serviceID)+"/bgp", map[string]interface{}{
 		"action": "updateBandwidth", "tunnelId": tunnelID, "commitMbps": commitMbps,
+	}, nil)
+}
+
+// UpdateBgpTunnelCustomerKey has no "action" field -- the server route
+// dispatches this one on the presence of customerPublicKey alone (no
+// action string needed), unlike updateAsn/updatePrefixes/updateBandwidth.
+func (c *Client) UpdateBgpTunnelCustomerKey(serviceID, tunnelID int, customerPublicKey string) error {
+	return c.do("PUT", "/api/services/"+strconv.Itoa(serviceID)+"/bgp", map[string]interface{}{
+		"tunnelId": tunnelID, "customerPublicKey": customerPublicKey,
 	}, nil)
 }
 
@@ -415,18 +425,18 @@ type CreateServerRequest struct {
 }
 
 type Server struct {
-	ID         int    `json:"id"`
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	Status     string `json:"status"`
-	Ipv4       string `json:"ipv4"`
-	Ipv6       string `json:"ipv6"`
-	SshUser    string `json:"sshUser"`
-	Cores      int    `json:"cores"`
-	MemoryMb   int    `json:"memoryMb"`
-	DiskGb     int    `json:"diskGb"`
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Status      string `json:"status"`
+	Ipv4        string `json:"ipv4"`
+	Ipv6        string `json:"ipv6"`
+	SshUser     string `json:"sshUser"`
+	Cores       int    `json:"cores"`
+	MemoryMb    int    `json:"memoryMb"`
+	DiskGb      int    `json:"diskGb"`
 	ProxmoxNode string `json:"proxmoxNode"`
-	CreatedAt  string `json:"createdAt"`
+	CreatedAt   string `json:"createdAt"`
 }
 
 // CreateServer provisions a server VM and blocks until it reaches a

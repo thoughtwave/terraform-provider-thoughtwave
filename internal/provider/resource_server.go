@@ -73,7 +73,7 @@ func (r *ServerResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				},
 			},
 			"ssh_public_key": schema.StringAttribute{
-				Optional:    true,
+				Optional: true,
 				Description: "Installed for ssh_user at first boot, e.g. \"ssh-ed25519 AAAA... comment\". " +
 					"Prefer a thoughtwave_ssh_key resource's public_key here over a literal string, so key rotation " +
 					"is a single place to change.",
