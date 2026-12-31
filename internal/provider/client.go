@@ -495,3 +495,86 @@ func (c *Client) GetServer(id int) (*Server, error) {
 func (c *Client) DeleteServer(id int) error {
 	return c.do("DELETE", "/api/v1/services/"+strconv.Itoa(id), nil, nil)
 }
+
+// --- ServiGrid VPS ---
+//
+// Creation is POST /api/v1/vps, which is wallet-metered -- no upfront
+// charge, see lib/vps/metering.ts's watchdog, which bills per minute while
+// it runs against the account's prepaid balance -- and returns {serviceId}
+// immediately, same async-then-poll shape as CreateServer. Read/Delete
+// reuse the same services/{id} endpoint every other product shares.
+
+type CreateVpsRequest struct {
+	Tier         string `json:"tier"`
+	Hostname     string `json:"hostname,omitempty"`
+	SshPublicKey string `json:"sshPublicKey,omitempty"`
+}
+
+type Vps struct {
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Status      string `json:"status"`
+	Ipv4        string `json:"ipv4"`
+	Ipv6        string `json:"ipv6"`
+	Cores       int    `json:"cores"`
+	MemoryMb    int    `json:"memoryMb"`
+	DiskGb      int    `json:"diskGb"`
+	ProxmoxNode string `json:"proxmoxNode"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+// CreateVps provisions a ServiGrid VPS and blocks until it reaches a
+// terminal state ("running" or "error"), or serverPollTimeout elapses --
+// same polling constants as CreateServer, no reason for a separate pair.
+func (c *Client) CreateVps(req CreateVpsRequest) (*Vps, error) {
+	var created struct {
+		ServiceID int `json:"serviceId"`
+	}
+	if err := c.do("POST", "/api/v1/vps", req, &created); err != nil {
+		return nil, err
+	}
+
+	deadline := time.Now().Add(serverPollTimeout)
+	for {
+		vps, err := c.GetVps(created.ServiceID)
+		if err != nil {
+			return nil, fmt.Errorf("vps created (id=%d) but polling its status failed: %w", created.ServiceID, err)
+		}
+		if vps == nil {
+			return nil, fmt.Errorf("vps created (id=%d) but not found on subsequent read", created.ServiceID)
+		}
+		switch vps.Status {
+		case "running":
+			return vps, nil
+		case "error":
+			return nil, fmt.Errorf("vps %d failed to provision (status=error) -- check the dashboard for details", created.ServiceID)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("vps %d still %q after %s -- it may still come up; re-run terraform apply to keep waiting, or check the dashboard", created.ServiceID, vps.Status, serverPollTimeout)
+		}
+		time.Sleep(serverPollInterval)
+	}
+}
+
+// GetVps returns (nil, nil) on a 404, same convention as GetServer.
+func (c *Client) GetVps(id int) (*Vps, error) {
+	var resp struct {
+		Service Vps `json:"service"`
+	}
+	err := c.do("GET", "/api/v1/services/"+strconv.Itoa(id), nil, &resp)
+	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == 404 {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &resp.Service, nil
+}
+
+// DeleteVps tears down the VPS -- wallet-metered billing has no
+// subscription to cancel first, unlike DeleteServer.
+func (c *Client) DeleteVps(id int) error {
+	return c.do("DELETE", "/api/v1/services/"+strconv.Itoa(id), nil, nil)
+}

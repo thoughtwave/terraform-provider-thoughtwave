@@ -92,6 +92,7 @@ func (p *ThoughtwaveProvider) Resources(_ context.Context) []func() resource.Res
 		NewBgpTunnelResource,
 		NewSshKeyResource,
 		NewServerResource,
+		NewVpsResource,
 	}
 }
 
