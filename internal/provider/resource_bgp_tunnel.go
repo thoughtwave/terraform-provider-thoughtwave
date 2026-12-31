@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -92,21 +93,42 @@ func (r *BgpTunnelResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
+			// customer_asn/prefixes/customer_public_key/commit_mbps are all
+			// Optional+Computed and all need UseStateForUnknown: without it,
+			// omitting one of these from config makes Terraform treat it as
+			// unknown on every plan (not "same as last time"), and Update()
+			// then sees plan != state and fires a spurious API call with the
+			// zero value -- confirmed live (2026-12-30): a real apply that
+			// only changed customer_asn/customer_public_key still fired an
+			// unwanted bandwidth-update call with commitMbps=0, because
+			// commit_mbps (omitted from that config) had no such modifier
+			// and read as unknown, and the resulting 400 ("commitMbps
+			// required") failed the WHOLE apply even though the fields the
+			// user actually meant to change had already succeeded.
 			"customer_asn": schema.Int64Attribute{
 				Optional:    true,
 				Computed:    true,
 				Description: "Your ASN to peer with. Omit for an auto-assigned private ASN (64512-65534). Changing this updates the live BGP session, no replacement needed.",
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"prefixes": schema.ListAttribute{
 				Optional:    true,
 				Computed:    true,
 				ElementType: types.StringType,
 				Description: "IPv4/IPv6 prefixes to announce. A prefix with a conflicting signed RPKI ROA is rejected (400) rather than silently skipped.",
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"customer_public_key": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
 				Description: "Your WireGuard public key (generate your own keypair with `wg genkey | wg pubkey`, never submit a private key here or anywhere). Omit to have ThoughtWave auto-generate a keypair for you -- convenient, but means ThoughtWave holds your tunnel's private key. Supplying your own means ThoughtWave never sees it. Changing this updates the live WireGuard peer config, no replacement needed.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"server_asn": schema.Int64Attribute{
 				Computed: true,
@@ -145,6 +167,9 @@ func (r *BgpTunnelResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Optional:    true,
 				Computed:    true,
 				Description: "Bandwidth commit in Mbps. Shared pool across sibling tunnels on the same subscription, see the tier description.",
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"status": schema.StringAttribute{
 				Computed: true,
