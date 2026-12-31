@@ -579,6 +579,65 @@ func (c *Client) DeleteVps(id int) error {
 	return c.do("DELETE", "/api/v1/services/"+strconv.Itoa(id), nil, nil)
 }
 
+// --- Managed PostgreSQL ---
+//
+// Read/Delete reuse GetVps/DeleteVps as-is -- both already hit the generic
+// /api/v1/services/{id} route, which works for any service type, Postgres
+// included (a managed Postgres instance is a "vm"-typed service under the
+// hood; see the site's products.ts comment on the postgres-* product keys).
+// Only Create needs its own request/response shapes, since that's the one
+// call that hits the Postgres-specific /api/v1/postgres endpoint and the
+// one-time admin credentials only ever appear in ITS response, never on a
+// later GET.
+
+type CreatePostgresRequest struct {
+	Tier         string   `json:"tier"`
+	Hostname     string   `json:"hostname,omitempty"`
+	AllowedCidrs []string `json:"allowedCidrs,omitempty"`
+}
+
+type PostgresCreateResult struct {
+	ServiceID     int    `json:"serviceId"`
+	AdminUsername string `json:"adminUsername"`
+	AdminPassword string `json:"adminPassword"`
+	Port          int    `json:"port"`
+}
+
+// CreatePostgres provisions a managed PostgreSQL instance and blocks until
+// the underlying VM reaches a terminal state, same polling convention as
+// CreateVps/CreateServer -- but note the IMPORTANT caveat documented on the
+// site route itself (api/v1/postgres/route.ts, 2026-12-31): PostgreSQL
+// install/config on first boot is not wired up yet, so this provisions the
+// VM only. It will reach "running" like any other server VM; actually
+// connecting to Postgres on it will not work until that integration lands.
+func (c *Client) CreatePostgres(req CreatePostgresRequest) (*PostgresCreateResult, *Vps, error) {
+	var created PostgresCreateResult
+	if err := c.do("POST", "/api/v1/postgres", req, &created); err != nil {
+		return nil, nil, err
+	}
+
+	deadline := time.Now().Add(serverPollTimeout)
+	for {
+		vps, err := c.GetVps(created.ServiceID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("postgres instance created (id=%d) but polling its status failed: %w", created.ServiceID, err)
+		}
+		if vps == nil {
+			return nil, nil, fmt.Errorf("postgres instance created (id=%d) but not found on subsequent read", created.ServiceID)
+		}
+		switch vps.Status {
+		case "running":
+			return &created, vps, nil
+		case "error":
+			return nil, nil, fmt.Errorf("postgres instance %d failed to provision (status=error) -- check the dashboard for details", created.ServiceID)
+		}
+		if time.Now().After(deadline) {
+			return nil, nil, fmt.Errorf("postgres instance %d still %q after %s -- it may still come up; re-run terraform apply to keep waiting, or check the dashboard", created.ServiceID, vps.Status, serverPollTimeout)
+		}
+		time.Sleep(serverPollInterval)
+	}
+}
+
 // --- Service power actions (shared by Server and VPS resources) ---
 //
 // POST /api/v1/services/{id}/action -- requires the server:manage scope
