@@ -26,21 +26,22 @@ func NewBgpTunnelResource() resource.Resource {
 }
 
 type BgpTunnelResourceModel struct {
-	ID               types.String `tfsdk:"id"` // "<serviceId>:<tunnelId>" -- see idFor/parseID below
-	ServiceID        types.Int64  `tfsdk:"service_id"`
-	TunnelID         types.Int64  `tfsdk:"tunnel_id"`
-	Tier             types.String `tfsdk:"tier"`
-	CustomerAsn      types.Int64  `tfsdk:"customer_asn"`
-	Prefixes         types.List   `tfsdk:"prefixes"`
-	ServerAsn        types.Int64  `tfsdk:"server_asn"`
-	WgPublicKey      types.String `tfsdk:"wg_public_key"`
-	TunnelIpServer   types.String `tfsdk:"tunnel_ip_server"`
-	TunnelIpCustomer types.String `tfsdk:"tunnel_ip_customer"`
-	ListenPort       types.Int64  `tfsdk:"listen_port"`
-	ServerEndpoint   types.String `tfsdk:"server_endpoint"`
-	CommitMbps       types.Int64  `tfsdk:"commit_mbps"`
-	Status           types.String `tfsdk:"status"`
-	BgpState         types.String `tfsdk:"bgp_state"`
+	ID                types.String `tfsdk:"id"` // "<serviceId>:<tunnelId>" -- see idFor/parseID below
+	ServiceID         types.Int64  `tfsdk:"service_id"`
+	TunnelID          types.Int64  `tfsdk:"tunnel_id"`
+	Tier              types.String `tfsdk:"tier"`
+	CustomerAsn       types.Int64  `tfsdk:"customer_asn"`
+	Prefixes          types.List   `tfsdk:"prefixes"`
+	ServerAsn         types.Int64  `tfsdk:"server_asn"`
+	WgPublicKey       types.String `tfsdk:"wg_public_key"`
+	CustomerPublicKey types.String `tfsdk:"customer_public_key"`
+	TunnelIpServer    types.String `tfsdk:"tunnel_ip_server"`
+	TunnelIpCustomer  types.String `tfsdk:"tunnel_ip_customer"`
+	ListenPort        types.Int64  `tfsdk:"listen_port"`
+	ServerEndpoint    types.String `tfsdk:"server_endpoint"`
+	CommitMbps        types.Int64  `tfsdk:"commit_mbps"`
+	Status            types.String `tfsdk:"status"`
+	BgpState          types.String `tfsdk:"bgp_state"`
 }
 
 func idFor(serviceID, tunnelID int) string {
@@ -101,6 +102,11 @@ func (r *BgpTunnelResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Computed:    true,
 				ElementType: types.StringType,
 				Description: "IPv4/IPv6 prefixes to announce. A prefix with a conflicting signed RPKI ROA is rejected (400) rather than silently skipped.",
+			},
+			"customer_public_key": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Description: "Your WireGuard public key (generate your own keypair with `wg genkey | wg pubkey`, never submit a private key here or anywhere). Omit to have ThoughtWave auto-generate a keypair for you -- convenient, but means ThoughtWave holds your tunnel's private key. Supplying your own means ThoughtWave never sees it. Changing this updates the live WireGuard peer config, no replacement needed.",
 			},
 			"server_asn": schema.Int64Attribute{
 				Computed: true,
@@ -177,9 +183,10 @@ func (r *BgpTunnelResource) Create(ctx context.Context, req resource.CreateReque
 	}
 
 	created, err := r.client.CreateBgpTunnel(CreateBgpTunnelRequest{
-		Tier:        plan.Tier.ValueString(),
-		CustomerAsn: int(plan.CustomerAsn.ValueInt64()),
-		Prefixes:    prefixes,
+		Tier:              plan.Tier.ValueString(),
+		CustomerAsn:       int(plan.CustomerAsn.ValueInt64()),
+		Prefixes:          prefixes,
+		CustomerPublicKey: plan.CustomerPublicKey.ValueString(),
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to create BGP tunnel", err.Error())
@@ -256,6 +263,13 @@ func (r *BgpTunnelResource) Update(ctx context.Context, req resource.UpdateReque
 	if !stringSlicesEqual(planPrefixes, statePrefixes) {
 		if err := r.client.UpdateBgpTunnelPrefixes(serviceID, tunnelID, planPrefixes); err != nil {
 			resp.Diagnostics.AddError("Failed to update prefixes", err.Error())
+			return
+		}
+	}
+
+	if plan.CustomerPublicKey.ValueString() != "" && plan.CustomerPublicKey.ValueString() != state.CustomerPublicKey.ValueString() {
+		if err := r.client.UpdateBgpTunnelCustomerKey(serviceID, tunnelID, plan.CustomerPublicKey.ValueString()); err != nil {
+			resp.Diagnostics.AddError("Failed to update WireGuard public key", err.Error())
 			return
 		}
 	}
@@ -354,6 +368,7 @@ func populateBgpTunnelState(ctx context.Context, state *BgpTunnelResourceModel, 
 	state.CustomerAsn = types.Int64Value(int64(tunnel.CustomerAsn))
 	state.ServerAsn = types.Int64Value(int64(tunnel.ServerAsn))
 	state.WgPublicKey = types.StringValue(tunnel.WgPublicKey)
+	state.CustomerPublicKey = types.StringValue(tunnel.CustomerPublicKey)
 	state.TunnelIpServer = types.StringValue(tunnel.TunnelIpServer)
 	state.TunnelIpCustomer = types.StringValue(tunnel.TunnelIpCustomer)
 	state.ListenPort = types.Int64Value(int64(tunnel.ListenPort))
