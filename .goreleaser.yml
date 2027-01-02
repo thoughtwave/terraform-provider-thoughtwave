@@ -20,9 +20,16 @@ builds:
       - "386"
       - arm
       - arm64
+      - riscv64
     ignore:
       - goos: darwin
         goarch: "386"
+      # Go has no windows/riscv64 or darwin/riscv64 port -- only linux and
+      # freebsd support riscv64 today.
+      - goos: windows
+        goarch: riscv64
+      - goos: darwin
+        goarch: riscv64
     binary: "{{ .ProjectName }}_v{{ .Version }}"
 archives:
   - formats: [zip]
