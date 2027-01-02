@@ -437,6 +437,11 @@ type Server struct {
 	DiskGb      int    `json:"diskGb"`
 	ProxmoxNode string `json:"proxmoxNode"`
 	CreatedAt   string `json:"createdAt"`
+	// Reference-only: the private-VLAN NIC's MAC (to target it in your own
+	// cloud-init/netplan) and your account's VLAN tag. Not something you
+	// configure, and not a guaranteed-stable value across rebalancing.
+	PrivateMacAddress string `json:"privateMacAddress"`
+	PrivateVlanTag    *int   `json:"privateVlanTag"`
 }
 
 // CreateServer provisions a server VM and blocks until it reaches a

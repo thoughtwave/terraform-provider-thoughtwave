@@ -24,19 +24,21 @@ func NewServerResource() resource.Resource {
 }
 
 type ServerResourceModel struct {
-	ID           types.String `tfsdk:"id"`
-	Tier         types.String `tfsdk:"tier"`
-	Hostname     types.String `tfsdk:"hostname"`
-	SshPublicKey types.String `tfsdk:"ssh_public_key"`
-	SshUser      types.String `tfsdk:"ssh_user"`
-	DesiredState types.String `tfsdk:"desired_state"`
-	Status       types.String `tfsdk:"status"`
-	Ipv4         types.String `tfsdk:"ipv4"`
-	Ipv6         types.String `tfsdk:"ipv6"`
-	Cores        types.Int64  `tfsdk:"cores"`
-	MemoryMb     types.Int64  `tfsdk:"memory_mb"`
-	DiskGb       types.Int64  `tfsdk:"disk_gb"`
-	CreatedAt    types.String `tfsdk:"created_at"`
+	ID                types.String `tfsdk:"id"`
+	Tier              types.String `tfsdk:"tier"`
+	Hostname          types.String `tfsdk:"hostname"`
+	SshPublicKey      types.String `tfsdk:"ssh_public_key"`
+	SshUser           types.String `tfsdk:"ssh_user"`
+	DesiredState      types.String `tfsdk:"desired_state"`
+	Status            types.String `tfsdk:"status"`
+	Ipv4              types.String `tfsdk:"ipv4"`
+	Ipv6              types.String `tfsdk:"ipv6"`
+	Cores             types.Int64  `tfsdk:"cores"`
+	MemoryMb          types.Int64  `tfsdk:"memory_mb"`
+	DiskGb            types.Int64  `tfsdk:"disk_gb"`
+	CreatedAt         types.String `tfsdk:"created_at"`
+	PrivateMacAddress types.String `tfsdk:"private_mac_address"`
+	PrivateVlanTag    types.Int64  `tfsdk:"private_vlan_tag"`
 }
 
 func (r *ServerResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -60,7 +62,7 @@ func (r *ServerResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			},
 			"tier": schema.StringAttribute{
 				Required:    true,
-				Description: "starter ($35/mo) | pro ($60/mo) | enterprise ($110/mo) | enterprise-xl ($200/mo).",
+				Description: "nano ($18/mo) | starter ($35/mo, \"Micro\" in the dashboard) | pro ($60/mo) | enterprise ($110/mo) | enterprise-xl ($200/mo).",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
@@ -136,6 +138,20 @@ func (r *ServerResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
+			},
+			"private_mac_address": schema.StringAttribute{
+				Computed: true,
+				Description: "MAC address of the second NIC, on your account's private VLAN (isolated to you, " +
+					"never exposed to the public internet -- every VM gets one automatically). Reference-only, " +
+					"e.g. to target this interface deterministically in your own cloud-init/netplan -- not " +
+					"something you configure, and not guaranteed stable across any future rebalancing.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"private_vlan_tag": schema.Int64Attribute{
+				Computed:    true,
+				Description: "Your account's private VLAN tag. Reference-only (e.g. for your own network diagrams) -- you never configure or act on this directly.",
 			},
 		},
 	}
@@ -334,5 +350,9 @@ func populateServerState(state *ServerResourceModel, server *Server) {
 	state.DiskGb = types.Int64Value(int64(server.DiskGb))
 	if server.CreatedAt != "" {
 		state.CreatedAt = types.StringValue(server.CreatedAt)
+	}
+	state.PrivateMacAddress = types.StringValue(server.PrivateMacAddress)
+	if server.PrivateVlanTag != nil {
+		state.PrivateVlanTag = types.Int64Value(int64(*server.PrivateVlanTag))
 	}
 }
